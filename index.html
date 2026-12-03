@@ -91,12 +91,17 @@
   thead th:hover{color:var(--ink)}
   td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
   tr:last-child td{border-bottom:0}
-  td.num{font-family:var(--mono);text-align:left;white-space:nowrap}
+  td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
+  /* Aligns Table 2 Frame column left-aligned directly under FRAME header; change color here if desired */
+  #tbody2 td.num{text-align:left;width:120px}
   td.name{font-family:var(--mono);font-size:12.5px;word-break:break-all}
   td.name .dir{color:var(--muted)}
   td.name mark{background:#ffe68a;padding:0 2px;border-radius:2px}
+  /* Text color for Table 2 "What is wrong" column */
   td.reasons{font-size:13px;color:var(--purple)}
   td.reasons div{margin-bottom:2px}
+  /* Highlight color for the "max ..." portion in "What is wrong" */
+  .max-hl{color:var(--red);font-weight:600}
   .pill{display:inline-block;padding:2px 8px;border-radius:999px;font:600 11.5px system-ui;letter-spacing:.03em;white-space:nowrap}
   .p-OK{background:var(--green-soft);color:var(--green)}
   .p-MISMATCH{background:var(--red-soft);color:var(--red)}
@@ -170,7 +175,8 @@
   <div class="stats five" id="stats"></div>
   <div class="toolbar">
     <input type="search" id="search" placeholder="Filter by file name…">
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn ghost" id="cpView" type="button">Copy frames</button>
       <button class="btn ghost" id="dlView" type="button">Download shown rows (CSV)</button>
       <button class="btn" id="dlAll" type="button">Download full report (CSV)</button>
     </div>
@@ -193,7 +199,9 @@
   <div class="stats three" id="stats2"></div>
   <div class="toolbar">
     <input type="search" id="search2" placeholder="Filter by frame number…">
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn ghost" id="cpView2" type="button">Copy frames</button>
+      <button class="btn ghost" id="cpBoth" type="button">Copy frames (both tables)</button>
       <button class="btn ghost" id="dlView2" type="button">Download shown rows (CSV)</button>
       <button class="btn" id="dlAll2" type="button">Download full report (CSV)</button>
     </div>
@@ -388,7 +396,7 @@ function renderTable2(){
   const vr = visible2();
   $("tbody2").innerHTML = vr.length ? vr.map(r => `<tr>
       <td class="num">${r.id}</td>
-      <td class="reasons">${r.problemList.map(p => `<div>${esc(p)}</div>`).join("") || "–"}</td>
+      <td class="reasons">${r.problemList.map(p => `<div>${esc(p).replace(/(max \d+)/, '<span class="max-hl">$1</span>')}</div>`).join("") || "–"}</td>
       <td class="name" style="white-space:pre-line">${esc(r.counts)}</td></tr>`).join("")
     : `<tr><td colspan="3" class="empty">${filter2==="PROBLEM" ? "No structure problems found." : "No rows for this filter."}</td></tr>`;
   markSort("thead2", sortKey2, sortDir2);
@@ -419,6 +427,20 @@ function download(text, fname){
   a.href = URL.createObjectURL(new Blob(["\uFEFF"+text], {type:"text/csv;charset=utf-8"}));
   a.download = fname; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
 }
+function copyFrames(ids, btn){
+  if(!ids.length) return;
+  const text = ids.join("\n");
+  if(navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(text);
+  } else {
+    const t = document.createElement("textarea");
+    t.value = text; document.body.appendChild(t); t.select();
+    document.execCommand("copy"); t.remove();
+  }
+  const orig = btn.textContent;
+  btn.textContent = `Copied (${ids.length})!`;
+  setTimeout(() => btn.textContent = orig, 1500);
+}
 
 // wiring
 const drop = $("drop");
@@ -439,6 +461,12 @@ $("dlAll").onclick  = () => download(toCSV(rows, ...CSV1), `${sourceName||"cvat"
 $("dlView").onclick = () => download(toCSV(visible1(), ...CSV1), `${sourceName||"cvat"}_total_${filter1.toLowerCase()}.csv`);
 $("dlAll2").onclick  = () => download(toCSV(rows, ...CSV2), `${sourceName||"cvat"}_structure_report.csv`);
 $("dlView2").onclick = () => download(toCSV(visible2(), ...CSV2), `${sourceName||"cvat"}_structure_${filter2.toLowerCase()}.csv`);
+$("cpView").onclick  = e => copyFrames(visible1().map(r => r.id), e.currentTarget);
+$("cpView2").onclick = e => copyFrames(visible2().map(r => r.id), e.currentTarget);
+$("cpBoth").onclick  = e => {
+  const uniqueIds = [...new Set([...visible1(), ...visible2()].map(r => r.id))].sort((a,b) => a - b);
+  copyFrames(uniqueIds, e.currentTarget);
+};
 </script>
 </body>
 </html>
