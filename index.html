@@ -61,9 +61,15 @@
   .note{font-size:13px;color:var(--muted);margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
 
   #results{margin-top:28px;display:none}
-  .stats{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:18px}
-  @media(max-width:900px){.stats{grid-template-columns:repeat(3,1fr)}}
-  @media(max-width:560px){.stats{grid-template-columns:repeat(2,1fr)}}
+  .section-title{font:700 22px/1.2 Georgia,serif;margin:34px 0 4px}
+  .section-title:first-child{margin-top:0}
+  .section-sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+  .stats.three{grid-template-columns:repeat(2,minmax(0,220px))}
+  .stats.five{grid-template-columns:repeat(5,1fr)}
+  @media(max-width:760px){.stats.five{grid-template-columns:repeat(2,1fr)}}
+  .warn{color:var(--amber);font-size:12.5px}
+  .divider{border:0;border-top:2px solid var(--ink);margin:44px 0 0}
+  .stats{display:grid;gap:12px;margin-bottom:18px}
   .stat{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px;cursor:pointer;
     border-top:4px solid var(--c,var(--ink));transition:.12s;text-align:left;font:inherit;color:inherit}
   .stat:hover{transform:translateY(-1px)}
@@ -109,7 +115,7 @@
 <header>
   <div>
     <h1>Taka <span>Checker</span></h1>
-    <p class="sub">Two checks per image on a CVAT export. <b>Total:</b> the <span class="k">note_*</span> labels must add up to the amount in the file name. <b>Structure:</b> the number of <span class="k">num_*</span> and <span class="k">text_num_*</span> boxes must be possible for the notes in the frame. Your files stay in your browser and are never uploaded.</p>
+    <p class="sub">Two separate tables per CVAT export. <b>Table 1, Total check:</b> the <span class="k">note_*</span> labels must add up to the amount in the file name. <b>Table 2, Structure check:</b> the number of <span class="k">num_*</span> and <span class="k">text_num_*</span> boxes must be possible for the notes in the frame. Your files stay in your browser and are never uploaded.</p>
   </div>
   <div class="eqs">
     <div class="eq">…_<b>170tk</b>_… → note_100 + note_50 + note_20 = <b>170</b></div>
@@ -158,7 +164,10 @@
 </div>
 
 <section id="results">
-  <div class="stats" id="stats"></div>
+
+  <h2 class="section-title">Table 1 · Total check</h2>
+  <p class="section-sub">Does the sum of the <span class="k">note_*</span> labels match the amount in the file name?</p>
+  <div class="stats five" id="stats"></div>
   <div class="toolbar">
     <input type="search" id="search" placeholder="Filter by file name…">
     <div style="display:flex;gap:8px">
@@ -168,13 +177,34 @@
   </div>
   <div class="table-wrap">
     <table>
-      <thead><tr>
-        <th data-k="id">ID</th><th data-k="name">Image</th>
-        <th data-k="status">Total</th><th data-k="expected">Name says</th><th data-k="total">Annotated</th><th data-k="diff">Diff</th>
-        <th data-k="structure">Structure</th><th data-k="problems">What is wrong</th>
-        <th data-k="counts">Counts per value</th>
+      <thead id="thead1"><tr>
+        <th data-k="id">ID</th><th data-k="name">Image</th><th data-k="status">Status</th>
+        <th data-k="expected">Name says</th><th data-k="total">Annotated</th><th data-k="diff">Diff</th>
+        <th data-k="breakdown">Notes found</th><th data-k="warnings">Warnings</th>
       </tr></thead>
       <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <hr class="divider">
+
+  <h2 class="section-title">Table 2 · Structure check</h2>
+  <p class="section-sub">Is the number of <span class="k">num_*</span> and <span class="k">text_num_*</span> boxes possible for the notes in the frame?</p>
+  <div class="stats three" id="stats2"></div>
+  <div class="toolbar">
+    <input type="search" id="search2" placeholder="Filter by frame number…">
+    <div style="display:flex;gap:8px">
+      <button class="btn ghost" id="dlView2" type="button">Download shown rows (CSV)</button>
+      <button class="btn" id="dlAll2" type="button">Download full report (CSV)</button>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead id="thead2"><tr>
+        <th data-k="id">Frame</th>
+        <th data-k="problems">What is wrong</th><th data-k="counts">Counts per value</th>
+      </tr></thead>
+      <tbody id="tbody2"></tbody>
     </table>
   </div>
 </section>
@@ -184,7 +214,9 @@
 
 <script>
 const SHAPES = new Set(["box","polygon","polyline","points","ellipse","mask","tag","skeleton","cuboid"]);
-let xmlText = null, rows = [], filter = "ANY", sortKey = "id", sortDir = 1, sourceName = "";
+let xmlText = null, rows = [], sourceName = "";
+let filter1 = "MISMATCH", sortKey1 = "id", sortDir1 = 1;
+let filter2 = "PROBLEM",  sortKey2 = "id", sortDir2 = 1;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -244,115 +276,144 @@ function run(){
       else if(m = label.match(reText)) bump(texts, +m[1]);
     }
 
-    // ---- check 1: total vs file name ----
+    // ---- Table 1: total vs file name (unchanged logic) ----
     const base = name.split("/").pop();
     const found = [...base.matchAll(reAmount)];
     const expected = found.length ? +found[found.length-1][1] : null;
     const amountMatch = found.length ? found[found.length-1] : null;
     let total = 0; for(const [v,c] of notes) total += v*c;
     const status = expected===null ? "NO_AMOUNT" : !notes.size ? "NO_NOTES" : total===expected ? "OK" : "MISMATCH";
+    const warnings = [...nums.keys()].filter(v => !notes.has(v)).map(v => `num_${v} without note_${v}`);
+    const breakdown = [...notes].sort((a,b)=>b[0]-a[0]).map(([v,c]) => c>1 ? `${v}×${c}` : `${v}`).join(" + ");
 
-    // ---- check 2: structure (num / text counts per note value) ----
+    // ---- Table 2: structure (num / text counts per note value) ----
     const values = [...new Set([...notes.keys(), ...nums.keys(), ...texts.keys()])].sort((a,b)=>b-a);
-    const problems = [];
+    const problemList = [];
     for(const v of values){
       const n = notes.get(v)||0, nu = nums.get(v)||0, te = texts.get(v)||0;
       if(nu > maxNum*n){
-        problems.push(n===0 ? `num_${v}: found ${nu}, but there is no note_${v} in this frame`
-                            : `num_${v}: found ${nu}, max ${maxNum*n} (${n} × note_${v})`);
+        problemList.push(n===0 ? `num_${v}: found ${nu}, but there is no note_${v} in this frame`
+                               : `num_${v}: found ${nu}, max ${maxNum*n} (${n} × note_${v})`);
       }
       if(te > maxText*n){
-        problems.push(n===0 ? `text_num_${v}: found ${te}, but there is no note_${v} in this frame`
-                            : `text_num_${v}: found ${te}, max ${maxText*n} (${n} × note_${v})`);
+        problemList.push(n===0 ? `text_num_${v}: found ${te}, but there is no note_${v} in this frame`
+                               : `text_num_${v}: found ${te}, max ${maxText*n} (${n} × note_${v})`);
       }
     }
-    const structure = problems.length ? "PROBLEM" : "OK";
-
-    const breakdown = [...notes].sort((a,b)=>b[0]-a[0]).map(([v,c]) => c>1 ? `${v}×${c}` : `${v}`).join(" + ");
     const counts = values.map(v => `${v}: note ${notes.get(v)||0} · num ${nums.get(v)||0} · text ${texts.get(v)||0}`).join("\n");
+
     return { id:+img.getAttribute("id"), name, status, expected, total,
-             diff: expected===null ? null : total-expected, breakdown,
-             structure, problems: problems.join("; "), problemList: problems, counts,
-             amountIdx: amountMatch ? [amountMatch.index, amountMatch[0].length] : null };
+             diff: expected===null ? null : total-expected, breakdown, warnings: warnings.join("; "),
+             amountIdx: amountMatch ? [amountMatch.index, amountMatch[0].length] : null,
+             structure: problemList.length ? "PROBLEM" : "OK",
+             problems: problemList.join("; "), problemList, counts };
   });
 
   $("results").style.display = "block";
-  filter = rows.some(isAnyProblem) ? "ANY" : "ALL";
-  renderStats(); renderTable();
+  filter1 = rows.some(r=>r.status==="MISMATCH") ? "MISMATCH" : "ALL";
+  filter2 = rows.some(r=>r.structure==="PROBLEM") ? "PROBLEM" : "ALL";
+  renderStats1(); renderTable1(); renderStats2(); renderTable2();
   $("results").scrollIntoView({behavior:"smooth", block:"start"});
 }
 
-function isAnyProblem(r){ return r.status==="MISMATCH" || r.structure==="PROBLEM"; }
-
-function matchFilter(r,f){
+/* ================= Table 1 ================= */
+function match1(r,f){
   if(f==="ALL") return true;
-  if(f==="ANY") return isAnyProblem(r);
-  if(f==="STRUCT") return r.structure==="PROBLEM";
+  if(f==="WARN") return !!r.warnings;
   return r.status===f;
 }
-function countFor(f){ return rows.filter(r => matchFilter(r,f)).length; }
-
-function renderStats(){
-  const clean = rows.filter(r => r.status==="OK" && r.structure==="OK").length;
+function renderStats1(){
+  const ok = rows.filter(r=>r.status==="OK").length;
+  const c = f => rows.filter(r => match1(r,f)).length;
   const items = [
     ["ALL", rows.length, "Images", "var(--ink)"],
-    ["ANY", countFor("ANY"), "Any problem", "var(--red)"],
-    ["MISMATCH", countFor("MISMATCH"), "Total mismatch", "var(--red)"],
-    ["STRUCT", countFor("STRUCT"), "Structure problem", "var(--purple)"],
-    ["NO_NOTES", countFor("NO_NOTES"), "No notes", "var(--amber)"],
-    ["NO_AMOUNT", countFor("NO_AMOUNT"), "No amount in name", "var(--blue)"],
+    ["MISMATCH", c("MISMATCH"), "Mismatch", "var(--red)"],
+    ["NO_NOTES", c("NO_NOTES"), "No notes", "var(--amber)"],
+    ["NO_AMOUNT", c("NO_AMOUNT"), "No amount in name", "var(--blue)"],
+    ["WARN", c("WARN"), "num w/o note", "var(--amber)"],
   ];
-  $("stats").innerHTML = items.map(([k,n,l,c]) =>
-    `<button class="stat ${filter===k?"active":""}" data-f="${k}" style="--c:${c}">
-       <div class="n">${n}</div><div class="l">${l}${k==="ALL"?` · ${clean} clean`:""}</div></button>`).join("");
-  $("stats").querySelectorAll(".stat").forEach(b => b.onclick = () => { filter=b.dataset.f; renderStats(); renderTable(); });
+  $("stats").innerHTML = items.map(([k,n,l,col]) =>
+    `<button class="stat ${filter1===k?"active":""}" data-f="${k}" style="--c:${col}">
+       <div class="n">${n}</div><div class="l">${l}${k==="ALL"?` · ${ok} OK`:""}</div></button>`).join("");
+  $("stats").querySelectorAll(".stat").forEach(b => b.onclick = () => { filter1=b.dataset.f; renderStats1(); renderTable1(); });
 }
-
-function visibleRows(){
+function visible1(){
   const q = $("search").value.trim().toLowerCase();
-  return rows.filter(r => matchFilter(r,filter) && (!q || r.name.toLowerCase().includes(q)))
-    .sort((a,b) => {
-      const x=a[sortKey], y=b[sortKey];
-      if(x===y) return a.id-b.id;
-      if(x===null||x==="") return 1; if(y===null||y==="") return -1;
-      return (x>y?1:-1)*sortDir;
-    });
+  return rows.filter(r => match1(r,filter1) && (!q || r.name.toLowerCase().includes(q)))
+    .sort((a,b) => cmp(a,b,sortKey1,sortDir1));
 }
-
-function nameCell(r){
+function nameCell(r, highlight){
   const parts = r.name.split("/"); const base = parts.pop(); const dir = parts.length ? parts.join("/")+"/" : "";
   let b = esc(base);
-  if(r.amountIdx){
+  if(highlight && r.amountIdx){
     const [i,len] = r.amountIdx;
     b = esc(base.slice(0,i)) + "<mark>" + esc(base.slice(i,i+len)) + "</mark>" + esc(base.slice(i+len));
   }
   return `<span class="dir">${esc(dir)}</span>${b}`;
 }
-
-function renderTable(){
-  const vr = visibleRows();
+function renderTable1(){
+  const vr = visible1();
   $("tbody").innerHTML = vr.length ? vr.map(r => `<tr>
       <td class="num">${r.id}</td>
-      <td class="name">${nameCell(r)}</td>
+      <td class="name">${nameCell(r,true)}</td>
       <td><span class="pill p-${r.status}">${esc(r.status.replace("_"," "))}</span></td>
       <td class="num">${r.expected ?? "–"}</td>
-      <td class="num" title="${esc(r.breakdown)}">${r.total}</td>
+      <td class="num">${r.total}</td>
       <td class="num ${r.diff<0?"neg":r.diff>0?"pos":""}">${r.diff===null?"–":(r.diff>0?"+":"")+r.diff}</td>
-      <td><span class="pill p-${r.structure}">${r.structure}</span></td>
-      <td class="reasons">${r.problemList.map(p => `<div>${esc(p)}</div>`).join("")}</td>
-      <td class="name" style="white-space:pre-line">${esc(r.counts)}</td></tr>`).join("")
-    : `<tr><td colspan="9" class="empty">${filter==="ANY" ? "No problems found. Every total matches and every structure is possible." : "No rows for this filter."}</td></tr>`;
-  document.querySelectorAll("thead th").forEach(th => {
-    th.textContent = th.textContent.replace(/ [▲▼]$/,"") + (th.dataset.k===sortKey ? (sortDir>0?" ▲":" ▼") : "");
-  });
+      <td class="num" style="text-align:left">${esc(r.breakdown)||"–"}</td>
+      <td class="warn">${esc(r.warnings)}</td></tr>`).join("")
+    : `<tr><td colspan="8" class="empty">${filter1==="MISMATCH" ? "No mismatches. Every total matches its file name." : "No rows for this filter."}</td></tr>`;
+  markSort("thead1", sortKey1, sortDir1);
 }
 
-function toCSV(list){
-  const cols = ["id","name","status","expected","total","diff","breakdown","structure","problems","counts"];
-  const head = ["image_id","name","total_status","expected","annotated_total","difference","notes","structure_status","structure_problems","counts_per_value"];
+/* ================= Table 2 ================= */
+function match2(r,f){ return f==="ALL" ? true : r.structure==="PROBLEM"; }
+function renderStats2(){
+  const bad = rows.filter(r => r.structure==="PROBLEM").length;
+  const items = [
+    ["ALL", rows.length, "Images", "var(--ink)"],
+    ["PROBLEM", bad, "Structure problem", "var(--purple)"],
+  ];
+  $("stats2").innerHTML = items.map(([k,n,l,col]) =>
+    `<button class="stat ${filter2===k?"active":""}" data-f="${k}" style="--c:${col}">
+       <div class="n">${n}</div><div class="l">${l}${k==="ALL"?` · ${rows.length-bad} OK`:""}</div></button>`).join("");
+  $("stats2").querySelectorAll(".stat").forEach(b => b.onclick = () => { filter2=b.dataset.f; renderStats2(); renderTable2(); });
+}
+function visible2(){
+  const q = $("search2").value.trim().toLowerCase();
+  return rows.filter(r => match2(r,filter2) && (!q || String(r.id).includes(q)))
+    .sort((a,b) => cmp(a,b,sortKey2,sortDir2));
+}
+function renderTable2(){
+  const vr = visible2();
+  $("tbody2").innerHTML = vr.length ? vr.map(r => `<tr>
+      <td class="num">${r.id}</td>
+      <td class="reasons">${r.problemList.map(p => `<div>${esc(p)}</div>`).join("") || "–"}</td>
+      <td class="name" style="white-space:pre-line">${esc(r.counts)}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="empty">${filter2==="PROBLEM" ? "No structure problems found." : "No rows for this filter."}</td></tr>`;
+  markSort("thead2", sortKey2, sortDir2);
+}
+
+/* ================= shared ================= */
+function cmp(a,b,key,dir){
+  const x=a[key], y=b[key];
+  if(x===y) return a.id-b.id;
+  if(x===null||x==="") return 1; if(y===null||y==="") return -1;
+  return (x>y?1:-1)*dir;
+}
+function markSort(theadId, key, dir){
+  document.querySelectorAll(`#${theadId} th`).forEach(th => {
+    th.textContent = th.textContent.replace(/ [▲▼]$/,"") + (th.dataset.k===key ? (dir>0?" ▲":" ▼") : "");
+  });
+}
+function toCSV(list, cols, head){
   const q = v => { v = v===null||v===undefined ? "" : String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g,'""')}"` : v; };
   return [head.join(","), ...list.map(r => cols.map(c => q(r[c])).join(","))].join("\n");
 }
+const CSV1 = [["id","name","status","expected","total","diff","breakdown","warnings"],
+              ["image_id","name","status","expected","annotated_total","difference","notes","warnings"]];
+const CSV2 = [["id","problems","counts"],
+              ["frame","structure_problems","counts_per_value"]];
 function download(text, fname){
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\uFEFF"+text], {type:"text/csv;charset=utf-8"}));
@@ -366,12 +427,18 @@ const drop = $("drop");
 drop.addEventListener("drop", ev => { const f = ev.dataTransfer.files[0]; if(f) handleFile(f); });
 $("file").addEventListener("change", ev => { const f = ev.target.files[0]; if(f) handleFile(f); ev.target.value=""; });
 $("rerun").onclick = run;
-$("search").oninput = renderTable;
-document.querySelectorAll("thead th").forEach(th => th.onclick = () => {
-  sortDir = sortKey===th.dataset.k ? -sortDir : 1; sortKey = th.dataset.k; renderTable();
+$("search").oninput = renderTable1;
+$("search2").oninput = renderTable2;
+document.querySelectorAll("#thead1 th").forEach(th => th.onclick = () => {
+  sortDir1 = sortKey1===th.dataset.k ? -sortDir1 : 1; sortKey1 = th.dataset.k; renderTable1();
 });
-$("dlAll").onclick = () => download(toCSV(rows), `${sourceName||"cvat"}_report.csv`);
-$("dlView").onclick = () => download(toCSV(visibleRows()), `${sourceName||"cvat"}_${filter.toLowerCase()}.csv`);
+document.querySelectorAll("#thead2 th").forEach(th => th.onclick = () => {
+  sortDir2 = sortKey2===th.dataset.k ? -sortDir2 : 1; sortKey2 = th.dataset.k; renderTable2();
+});
+$("dlAll").onclick  = () => download(toCSV(rows, ...CSV1), `${sourceName||"cvat"}_total_report.csv`);
+$("dlView").onclick = () => download(toCSV(visible1(), ...CSV1), `${sourceName||"cvat"}_total_${filter1.toLowerCase()}.csv`);
+$("dlAll2").onclick  = () => download(toCSV(rows, ...CSV2), `${sourceName||"cvat"}_structure_report.csv`);
+$("dlView2").onclick = () => download(toCSV(visible2(), ...CSV2), `${sourceName||"cvat"}_structure_${filter2.toLowerCase()}.csv`);
 </script>
 </body>
 </html>
